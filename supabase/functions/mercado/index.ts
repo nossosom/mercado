@@ -261,6 +261,12 @@ Deno.serve(async (req) => {
       return out({ compras: data });
     }
 
+    if (acao === "ifood_probe") { // TEMPORÁRIO: testa se o servidor alcança o iFood
+      const id = "6feb4bec-1a7e-4473-8c51-b6afe949eaff";
+      const r = await fetch(`https://www.ifood.com.br/site-api/v2/search/merchants/${id}/catalog-items?latitude=-15.6573342&longitude=-47.8004946&channel=IFOOD&term=arroz&size=5&page=0&item_from_merchant_ids=${id}`, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept": "application/json", "Accept-Language": "pt-BR" } });
+      const t = await r.text();
+      return out({ st: r.status, len: t.length, ini: t.slice(0, 300) });
+    }
     if (acao === "login") {
       const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "?";
       const desde = new Date(Date.now() - 15 * 60e3).toISOString();
