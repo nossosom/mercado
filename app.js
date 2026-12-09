@@ -30,7 +30,12 @@ function aplicarLocal(op){
 function fazer(...ops){for(const o of ops){aplicarLocal(o);OPS.push(o)}salvar();render();flush()}
 async function flush(){if(FLUSH||!OPS.length||!navigator.onLine||!COD)return;FLUSH=true;status();const lote=OPS.slice(0,60);
   try{const r=await api('ops',{ops:lote});OPS=OPS.slice(lote.length);salvar();FLUSH=false;if(OPS.length)return flush();await sync()}catch(e){FLUSH=false;status()}}
-async function sync(){if(!COD||!navigator.onLine)return;try{const e=await api('estado');S=e;for(const o of OPS)aplicarLocal(o);salvar();render()}catch(e){}status()}
+async function sync(){if(!COD||!navigator.onLine)return;try{const e=await api('estado');S=e;for(const o of OPS)aplicarLocal(o);salvar();render();migrarCats()}catch(e){}status()}
+// v2 dos corredores: leva itens e produtos antigos para os corredores novos (1x por aparelho, só quem pode editar)
+function migrarCats(){if(ls.get('catv',1)>=2||KID()||!S.eu)return;ls.set('catv',2);const ops=[];
+  for(const p of S.produtos){const c=refinar(p.categoria,p.nome);if(c!==(p.categoria||'out'))ops.push({t:'produto',d:{chave:p.chave,categoria:c}})}
+  for(const i of S.itens){if(i.comprado)continue;const c=refinar(i.categoria,i.nome);if(c!==(i.categoria||'out'))ops.push({t:'item',d:{id:i.id,categoria:c}})}
+  if(ops.length){fazer(...ops);toast('Organizei '+ops.length+' itens nos corredores novos')}}
 setInterval(async()=>{if(document.hidden||!navigator.onLine||!COD)return;if(OPS.length)return flush();try{const r=await api('ver');if(r.ver!==S.ver)sync()}catch(e){}},4000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){flush();sync();if(MODO)travarTela()}});
 addEventListener('online',()=>{flush();status()});addEventListener('offline',status);
@@ -38,8 +43,8 @@ addEventListener('online',()=>{flush();status()});addEventListener('offline',sta
 // ---------- ajudantes ----------
 const lista=()=>S.listas.find(l=>l.id===LISTA)||S.listas.find(l=>l.padrao)||S.listas[0];
 const prod=n=>S.produtos.find(p=>p.chave===chave(n));
-const catDe=n=>prod(n)?.categoria||catDic(n)||'out';
-function ordemCat(){const m=S.mercados.find(x=>x.nome===MODO?.mercado)||S.mercados[0];const o=(m&&m.ordem_cat&&m.ordem_cat.length?m.ordem_cat:CATS.map(c=>c[0]));return[...o,...CATS.map(c=>c[0]).filter(c=>!o.includes(c))]}
+const catDe=n=>refinar(prod(n)?.categoria||catDic(n)||'out',n);
+function ordemCat(){const m=S.mercados.find(x=>x.nome===MODO?.mercado)||S.mercados[0];const o=(m&&m.ordem_cat&&m.ordem_cat.length?m.ordem_cat:CATS.map(c=>c[0]));return expandirOrdem(o)}
 function ultPreco(n,merc){const k=chave(n);const ps=S.precos.filter(p=>p.chave===k);if(!ps.length)return null;const m=merc&&ps.find(p=>p.mercado===merc);return m||ps.sort((a,b)=>b.data>a.data?1:-1)[0]}
 function parseLinha(t){t=t.trim().replace(/\s+/g,' ');let q='',n=t,m;
   const U='(kg|g|gr|l|lt|ml|un|und|pct|pcte|pacotes?|cx|caixas?|dz|d[uú]zias?|latas?|garrafas?|fardos?|bandejas?|potes?|ma[cç]os?|unidades?)';
@@ -50,7 +55,7 @@ function parseLinha(t){t=t.trim().replace(/\s+/g,' ');let q='',n=t,m;
 function jaNaLista(n,lid){const k=chave(n);return S.itens.find(i=>i.lista_id===(lid||lista()?.id)&&chave(i.nome)===k&&!i.comprado)}
 function addItens(arr,lid){const L=lid||lista()?.id;if(!L)return;const ops=[];let rep=0;
   for(const x of arr){if(!x.nome)continue;const ja=jaNaLista(x.nome,L);if(ja){rep++;if(x.qtd&&x.qtd!==ja.qtd)ops.push({t:'item',d:{id:ja.id,qtd:x.qtd}});continue}
-    ops.push({t:'item',d:{id:uid(),lista_id:L,nome:x.nome,qtd:x.qtd||'',obs:x.obs||'',categoria:x.categoria||catDe(x.nome),...(KID()?{aprovado:false}:{})}})}
+    ops.push({t:'item',d:{id:uid(),lista_id:L,nome:x.nome,qtd:x.qtd||'',obs:x.obs||'',categoria:refinar(x.categoria||catDe(x.nome),x.nome),...(KID()?{aprovado:false}:{})}})}
   if(ops.length)fazer(...ops);if(navigator.vibrate)navigator.vibrate(8);
   toast((arr.length-rep)+' '+(arr.length-rep===1?'item adicionado':'itens adicionados')+(rep?' · '+rep+' já estava'+(rep>1?'m':'')+' na lista':'')+(KID()?' · aguardando aprovação':''))}
 let TT;function toast(msg,acao,fn){clearTimeout(TT);let t=$('.toast');if(t)t.remove();t=document.createElement('div');t.className='toast';t.innerHTML='<span>'+esc(msg)+'</span>'+(acao?'<button>'+esc(acao)+'</button>':'');document.body.appendChild(t);if(acao)t.querySelector('button').onclick=()=>{t.remove();fn()};TT=setTimeout(()=>t.remove(),acao?5000:2600)}
@@ -119,10 +124,11 @@ function marcar(i){const v=!i.comprado;if(navigator.vibrate)navigator.vibrate(v?
 function precoRapido(i){const u=ultPreco(i.nome,MODO?.mercado);const q=qtdNum(i.qtd);
   const s=sheet('<h2>'+esc(i.nome)+(i.qtd?' · '+esc(i.qtd):'')+'</h2><div class="f"><label>Preço '+(q!==1||/kg|g\b/i.test(i.qtd)?'por unidade/kg':'')+' (opcional)</label><input id="pp" inputmode="decimal" placeholder="'+(u?brl(u.preco).replace('R$ ',''):'0,00')+'"></div>'+
     (u?'<p class="mu">Última vez: '+brl(u.preco)+' no '+esc(u.mercado)+' ('+u.data.split('-').reverse().slice(0,2).join('/')+')</p>':'')+
-    '<div class="row"><button class="btn sec2" id="pPular">Pular</button>'+(u?'<button class="btn sec2" id="pMesmo">Mesmo preço</button>':'')+'<button class="btn" id="pOk">OK</button></div>');
+    '<button class="btn sec2" id="pFoto">📷 Foto do produto/etiqueta</button><div class="row"><button class="btn sec2" id="pPular">Pular</button>'+(u?'<button class="btn sec2" id="pMesmo">Mesmo preço</button>':'')+'<button class="btn" id="pOk">OK</button></div>');
   const inp=s.querySelector('#pp');setTimeout(()=>inp.focus(),250);
   const ok=v=>{if(v!=null)fazer({t:'item',d:{id:i.id,preco:v}});fechar()};
-  s.querySelector('#pPular').onclick=()=>fechar();if(u)s.querySelector('#pMesmo').onclick=()=>ok(u.preco);
+  s.querySelector('#pPular').onclick=()=>fechar();
+  s.querySelector('#pFoto').onclick=e=>fotoNoCampo(e.currentTarget,i.nome,null,inp,(r,o)=>{if(o)fazer({t:'item',d:{id:i.id,obs:o}})});if(u)s.querySelector('#pMesmo').onclick=()=>ok(u.preco);
   s.querySelector('#pOk').onclick=()=>ok(num(inp.value));inp.onkeydown=e=>{if(e.key==='Enter')ok(num(inp.value))}}
 
 function editItem(i){if(KID()&&(i.aprovado||i.criado_por!==EU().nome)){marcar(i);return}
@@ -134,7 +140,7 @@ function editItem(i){if(KID()&&(i.aprovado||i.criado_por!==EU().nome)){marcar(i)
    '<div class="f"><label>Corredor</label><div class="cats">'+CATS.map(c=>'<button data-c="'+c[0]+'" class="'+(c[0]===cat?'on':'')+'">'+c[1]+' '+c[2]+'</button>').join('')+'</div></div>'+
    (KID()?'':'<div class="tg"><span>🏠 Item da despensa (controlar estoque)</span><button class="sw'+(p?.despensa?' on':'')+'" id="eD"></button></div>')+
    (KID()?'':'<div class="f"><label>Mover para lista</label><select id="eL">'+S.listas.map(l=>'<option value="'+l.id+'"'+(l.id===i.lista_id?' selected':'')+'>'+esc(l.icone+' '+l.nome)+'</option>').join('')+'</select></div>')+
-   '<button class="btn" id="eS">Salvar</button>'+(KID()?'':'<button class="btn sec2" id="eH">📈 Histórico de preços</button>')+'<button class="btn dg" id="eX">Excluir item</button>');
+   '<button class="btn sec2" id="eF">📷 Ler marca e preço pela foto</button><button class="btn" id="eS">Salvar</button>'+(KID()?'':'<button class="btn sec2" id="eH">📈 Histórico de preços</button>')+'<button class="btn dg" id="eX">Excluir item</button>');
   s.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{cat=b.dataset.c;s.querySelectorAll('[data-c]').forEach(x=>x.classList.toggle('on',x===b))});
   s.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const e=s.querySelector('#eQ');const m=e.value.match(/^(\d+(?:[.,]\d+)?)(.*)$/);const n=Math.max(0,(m?num(m[1]):e.value?1:0)+Number(b.dataset.d));e.value=n?String(n).replace('.',',')+(m?m[2]:''):''});
   const dsp=s.querySelector('#eD');if(dsp)dsp.onclick=()=>dsp.classList.toggle('on');
@@ -144,6 +150,7 @@ function editItem(i){if(KID()&&(i.aprovado||i.criado_por!==EU().nome)){marcar(i)
     if(dsp){const on=dsp.classList.contains('on');if(on!==!!p?.despensa)ops.push({t:'produto',d:{chave:chave(d.nome),nome:d.nome,categoria:cat,despensa:on}})}
     fazer(...ops);fechar()};
   const hb=s.querySelector('#eH');if(hb)hb.onclick=()=>historicoPreco(i.nome);
+  s.querySelector('#eF').onclick=e=>fotoNoCampo(e.currentTarget,i.nome,s.querySelector('#eO'),s.querySelector('#eP'));
   s.querySelector('#eX').onclick=()=>{fechar();fazer({t:'item_del',id:i.id});toast('“'+i.nome+'” excluído','Desfazer',()=>fazer({t:'item',d:{...i,apagado:false}}))}}
 
 async function historicoPreco(nome){const s=sheet('<h2>📈 '+esc(nome)+'</h2><div id="hp"><span class="spin"></span> carregando…</div>');
@@ -167,6 +174,34 @@ function modoMercado(){const s=sheet('<h2>🛒 Em qual mercado você está?</h2>
 async function lerImgs(files){const out=[];for(const f of[...files].slice(0,4)){const img=await new Promise((ok,er)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=er;i.src=URL.createObjectURL(f)});
   const k=Math.min(1,1800/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
   out.push({mime:'image/jpeg',b64:c.toDataURL('image/jpeg',.82).split(',')[1]})}return out}
+
+// ---------- foto do produto: IA lê marca, tamanho e preço da embalagem/etiqueta ----------
+function pegarFoto(){return new Promise(ok=>{const f=document.createElement('input');f.type='file';f.accept='image/*';f.setAttribute('capture','environment');f.multiple=true;f.className='hide';
+  f.onchange=()=>{ok(f.files&&f.files.length?f.files:null);f.remove()};document.body.appendChild(f);f.click()})}
+async function lerProduto(files,nomes){if(!navigator.onLine)throw new Error('sem internet');const imgs=await lerImgs([...files].slice(0,3));const r=await api('produto_foto',{imgs,lista:nomes});if(r.erro&&!r.nome)throw new Error(r.erro);return r}
+const obsFoto=r=>[r.marca,r.detalhe].filter(Boolean).join(' ').slice(0,120);
+async function fotoProduto(){const files=await pegarFoto();if(!files)return;const L=lista();if(!L)return;
+  const abertos=S.itens.filter(i=>i.lista_id===L.id&&!i.comprado);
+  sheet('<h2>📷 Lendo o produto…</h2><p class="mu"><span class="spin"></span> Identificando produto, marca e preço</p>');
+  let r;try{r=await lerProduto(files,abertos.map(i=>i.nome))}catch(e){fechar();toast('Não consegui ler a foto: '+e.message);return}
+  const it=(r.corresponde&&abertos.find(i=>chave(i.nome)===chave(r.corresponde)))||jaNaLista(r.nome,L.id);
+  let cat=refinar(it?.categoria||r.categoria,it?.nome||r.nome);const pod=!KID();
+  const s=sheet('<h2>📷 '+(it?'Está na lista: '+esc(it.nome):'Produto novo')+'</h2>'+
+    '<div class="f"><label>Item</label><input id="fN" value="'+esc(it?.nome||r.nome)+'"></div>'+
+    '<div class="f"><label>Marca / detalhe</label><input id="fO" value="'+esc(obsFoto(r)||it?.obs||'')+'"></div>'+
+    (pod?'<div class="f"><label>Preço '+(r.unidade==='kg'?'por kg':'por unidade')+'</label><input id="fP" inputmode="decimal" value="'+(r.preco!=null?String(r.preco).replace('.',','):'')+'" placeholder="não vi preço na foto"></div>'+(r.preco_obs?'<p class="mu">🏷️ '+esc(r.preco_obs)+'</p>':''):'')+
+    (it?'':'<div class="f"><label>Corredor</label><select id="fC">'+CATS.map(c=>'<option value="'+c[0]+'"'+(c[0]===cat?' selected':'')+'>'+c[1]+' '+c[2]+'</option>').join('')+'</select></div>')+
+    '<button class="btn" id="fOk">'+(MODO&&pod?'🛒 Pôr no carrinho':it?'Salvar no item':'＋ Adicionar à lista')+'</button><button class="btn sec2" id="fOut">📷 Tirar outra foto</button>');
+  s.querySelector('#fOut').onclick=()=>{fechar();fotoProduto()};
+  s.querySelector('#fOk').onclick=()=>{const nome=s.querySelector('#fN').value.trim()||r.nome;const obs=s.querySelector('#fO').value.trim();const pr=pod?num(s.querySelector('#fP').value):null;
+    const d=it?{id:it.id,nome,obs}:{id:uid(),lista_id:L.id,nome,qtd:'',obs,categoria:s.querySelector('#fC').value,...(KID()?{aprovado:false}:{})};
+    if(pr!=null)d.preco=pr;if(MODO&&pod)d.comprado=true;fazer({t:'item',d});fechar();if(navigator.vibrate)navigator.vibrate(15);
+    toast(nome+(obs?' · '+obs:'')+(pr!=null?' · '+brl(pr):'')+(MODO&&pod?' no carrinho':it?' atualizado':' adicionado'))}}
+// botão 📷 dentro de uma tela (editar item / preço rápido): preenche marca e preço sem sair dela
+async function fotoNoCampo(btn,nome,fObs,fPreco,depois){const files=await pegarFoto();if(!files)return;const t0=btn.textContent;btn.disabled=true;btn.innerHTML='<span class="spin"></span> Lendo a foto…';
+  try{const r=await lerProduto(files,[nome]);const o=obsFoto(r);if(o&&fObs)fObs.value=o;if(r.preco!=null&&fPreco)fPreco.value=String(r.preco).replace('.',',');
+    toast(r.preco!=null||o?'Li: '+[o,r.preco!=null?brl(r.preco):''].filter(Boolean).join(' · ')+(r.preco_obs?' ('+r.preco_obs+')':''):'Não achei marca nem preço na foto');if(depois)depois(r,o)}
+  catch(e){toast('Não consegui ler a foto: '+e.message)}btn.disabled=false;btn.textContent=t0}
 
 function finalizar(){const L=lista();const ok=S.itens.filter(i=>i.lista_id===L.id&&i.comprado&&i.aprovado);const t=totais();let NOTA=null;
   if(!navigator.onLine)return toast('Sem internet: finalize quando a conexão voltar (o carrinho fica salvo).');
@@ -254,7 +289,7 @@ function editPessoa(p){const nova=!p;p=p||{nome:'',codigo:'',papel:'membro'};
   const s=sheet('<h2>'+(nova?'Nova pessoa':esc(p.nome))+'</h2><div class="f"><label>Nome</label><input id="pN" value="'+esc(p.nome)+'"></div><div class="f"><label>Código (4 a 8 números)</label><input id="pC" inputmode="numeric" value="'+esc(p.codigo)+'" placeholder="em branco = automático"></div><div class="f"><label>Permissão</label><select id="pP">'+[['admin','Admin (tudo)'],['membro','Membro (adiciona, marca, finaliza)'],['crianca','Pede itens (precisa aprovação)']].map(o=>'<option value="'+o[0]+'"'+(o[0]===p.papel?' selected':'')+'>'+o[1]+'</option>').join('')+'</select></div><button class="btn" id="pS">Salvar</button>'+(!nova?'<button class="btn dg" id="pX">Remover acesso</button>':''));
   s.querySelector('#pS').onclick=async e=>{e.target.disabled=true;try{S=await api('pessoa',{d:{...(p.id?{id:p.id}:{}),nome:s.querySelector('#pN').value.trim(),codigo:s.querySelector('#pC').value.trim()||undefined,papel:s.querySelector('#pP').value}});salvar();fechar();render()}catch(err){toast(err.message);e.target.disabled=false}};
   const x=s.querySelector('#pX');if(x)x.onclick=async()=>{if(!confirm('Remover o acesso de '+p.nome+'?'))return;try{S=await api('pessoa_del',{id:p.id});salvar();fechar();render()}catch(err){toast(err.message)}}}
-function editMercado(m){const nova=!m;m=m||{id:uid(),nome:'',ordem:S.mercados.length+1,ordem_cat:CATS.map(c=>c[0])};let ord=[...(m.ordem_cat&&m.ordem_cat.length?m.ordem_cat:CATS.map(c=>c[0]))];
+function editMercado(m){const nova=!m;m=m||{id:uid(),nome:'',ordem:S.mercados.length+1,ordem_cat:CATS.map(c=>c[0])};let ord=expandirOrdem(m.ordem_cat&&m.ordem_cat.length?m.ordem_cat:CATS.map(c=>c[0]));
   const s=sheet('<h2>'+(nova?'Novo mercado':esc(m.nome))+'</h2><div class="f"><label>Nome</label><input id="mN" value="'+esc(m.nome)+'"></div><div class="f"><label>Ordem dos corredores (como você anda no mercado)</label><div class="box" id="mOrd"></div></div><button class="btn" id="mS">Salvar</button>'+(!nova?'<button class="btn dg" id="mX">Excluir mercado</button>':''));
   const desenha=()=>{s.querySelector('#mOrd').innerHTML=ord.map((c,i)=>'<div class="cp"><div class="tx"><b>'+CAT[c].ic+' '+CAT[c].nome+'</b></div><button class="ib" data-u="'+i+'">↑</button><button class="ib" data-dn="'+i+'">↓</button></div>').join('');
     s.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>{const i=+b.dataset.u;if(i>0){[ord[i-1],ord[i]]=[ord[i],ord[i-1]];desenha()}});
@@ -297,7 +332,7 @@ function ir(v){VIEW=v;render();scrollTo(0,0)}
 
 $('#entrar').onclick=()=>entrar($('#cod').value);$('#cod').onkeydown=e=>{if(e.key==='Enter')entrar($('#cod').value)};
 $('#add').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();enviar()}};$('#add').oninput=autocompletar;$('#add').onblur=()=>setTimeout(()=>$('#acbox').innerHTML='',150);
-$('#bAdd').onclick=enviar;$('#bMic').onclick=voz;$('#bIA').onclick=textoLivre;$('#bMerc').onclick=()=>MODO?finalizar():modoMercado();$('#bShare').onclick=compartilhar;
+$('#bAdd').onclick=enviar;$('#bMic').onclick=voz;$('#bIA').onclick=textoLivre;$('#bFoto').onclick=fotoProduto;$('#bMerc').onclick=()=>MODO?finalizar():modoMercado();$('#bShare').onclick=compartilhar;
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{if(VIEW!==b.dataset.v&&b.dataset.v!=='lista')history.pushState({v:1},'');ir(b.dataset.v)});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
 (function(){const q=new URLSearchParams(location.search);const c=q.get('c');if(c){history.replaceState(null,'',location.pathname);if(c!==COD)return entrar(c)}

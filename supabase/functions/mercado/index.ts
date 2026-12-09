@@ -12,10 +12,17 @@ const CORS = {
 const out = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { ...CORS, "Content-Type": "application/json" } });
 
 const CATS: Record<string, string> = {
-  hort: "Hortifrúti (frutas, verduras, legumes, ovos)", pad: "Padaria", frios: "Frios e laticínios (leite, queijo, iogurte, manteiga, presunto)",
-  acou: "Açougue e peixaria (carnes, frango, peixe, linguiça)", merc: "Mercearia (arroz, feijão, massas, óleo, molhos, enlatados, temperos, farinhas)",
-  mat: "Café da manhã (café, achocolatado, cereal, biscoito, geleia)", doce: "Doces e snacks", beb: "Bebidas", cong: "Congelados",
-  limp: "Limpeza", hig: "Higiene e beleza", pet: "Pet", util: "Utilidades (pilhas, lâmpadas, descartáveis)", farm: "Farmácia", out: "Outros",
+  hort: "Verduras e legumes (e ovos)", fruta: "Frutas", pad: "Padaria",
+  lat: "Leites e laticínios (leite, iogurte, manteiga, requeijão, creme de leite)", frios: "Frios e queijos (queijo, presunto, mortadela, peito de peru)",
+  acou: "Carnes (boi, porco, linguiça, bacon)", aves: "Aves (frango, peru)", peixe: "Peixes e frutos do mar",
+  graos: "Grãos e cereais (arroz, feijão, lentilha, aveia, pipoca)", massa: "Massas (macarrão, lasanha, miojo)", oleo: "Óleos, azeites e vinagres",
+  temp: "Temperos e condimentos (sal, pimenta, caldos, ervas, shoyu)", molho: "Molhos e enlatados (molho/extrato de tomate, maionese, ketchup, atum, milho, azeitona)",
+  conf: "Confeitaria e farinhas (açúcar, farinhas, fermento, leite condensado, mistura para bolo, gelatina, chocolate em pó)", merc: "Mercearia (outros)",
+  mat: "Café da manhã (café, achocolatado, cereal, geleia, mel, chá)", bisc: "Biscoitos e bolachas", doce: "Doces e sobremesas (chocolate, balas, sorvete)",
+  snack: "Salgadinhos e petiscos (chips, batata palha, amendoim, castanhas)", beb: "Bebidas (água, refrigerante, suco)", alc: "Bebidas alcoólicas",
+  cong: "Congelados", lav: "Lavanderia (sabão em pó/líquido/barra, amaciante, alvejante)", coz: "Limpeza da cozinha (detergente, esponja, desengordurante, palha de aço)",
+  limp: "Limpeza da casa (água sanitária, desinfetante, multiuso, saco de lixo, vassoura)", papel: "Papéis e descartáveis (papel higiênico, papel toalha, guardanapo, alumínio, filme PVC, copos)",
+  hig: "Higiene e beleza", bebe: "Bebê (fralda, lenço umedecido)", pet: "Pet", util: "Utilidades (pilhas, lâmpadas, velas, carvão)", farm: "Farmácia", out: "Outros",
 };
 
 export function chave(n: string) {
@@ -189,6 +196,17 @@ Devolva JSON: {"mercado": nome fantasia do estabelecimento (curto, ex.: "Ultrabo
 Lista de compras: ${JSON.stringify(lista)}.
 Use ponto decimal. Ignore descontos como itens separados (abata do item). Se não for um cupom, devolva {"itens":[],"erro":"não parece uma nota fiscal"}.`;
 
+const PRODUTO_PROMPT = (lista: string[]) => `Você vê fotos tiradas no supermercado (Brasil): a embalagem de um produto e/ou a etiqueta de preço da gôndola.
+Devolva JSON: {"nome": nome genérico e curto como numa lista de compras, com inicial maiúscula (ex.: "Detergente", "Leite integral", "Arroz", "Papel higiênico"),
+"marca": marca do produto ou "", "detalhe": variação e tamanho/peso (ex.: "neutro 500 ml", "tipo 1 5 kg", "12 rolos folha dupla") ou "",
+"preco": preço por unidade (ou por kg, se vendido a granel) em reais, número com ponto decimal, ou null se não aparecer preço,
+"unidade": "un" ou "kg", "preco_obs": outro preço que apareça (ex.: "R$ 3,99 levando 3", "clube R$ 4,49") ou "",
+"categoria": chave de ${JSON.stringify(CATS)},
+"corresponde": nome EXATO de um item desta lista de compras que seja este produto (mesmo genérico, ex.: "Detergente" para um detergente Ypê) ou null,
+"erro": "" ou uma frase curta se não der para identificar o produto}.
+Lista de compras: ${JSON.stringify(lista.slice(0, 200))}.
+Se houver preço normal e promocional para qualquer quantidade, use o promocional em "preco". Não invente preço que não esteja visível.`;
+
 const IA_PROMPT = (texto: string, conhecidos: string[]) => `Você organiza uma lista de compras de supermercado de uma família de Brasília.
 Transforme o texto (pode ser ditado por voz, uma mensagem de WhatsApp, uma receita ou um pedido como "coisas para churrasco para 10 pessoas") em itens.
 Categorias (use a chave): ${JSON.stringify(CATS)}.
@@ -249,6 +267,18 @@ Deno.serve(async (req) => {
         nome: String(x.nome).slice(0, 80), qtd: String(x.qtd || "").slice(0, 30), obs: String(x.obs || "").slice(0, 120), categoria: CATS[x.categoria] ? x.categoria : "out",
       }));
       return out({ itens });
+    }
+
+    if (acao === "produto_foto") {
+      const imgs = (b.imgs || []).slice(0, 3).map((i: any) => ({ mime: i.mime, b64: i.b64 }));
+      if (!imgs.length) throw new Error("Mande a foto do produto.");
+      const r = await gemini(PRODUTO_PROMPT((b.lista || []).map((x: any) => String(x))), imgs);
+      const preco = typeof r.preco === "number" ? r.preco : (r.preco ? Number(String(r.preco).replace(",", ".")) || null : null);
+      return out({
+        nome: String(r.nome || "").slice(0, 80), marca: String(r.marca || "").slice(0, 60), detalhe: String(r.detalhe || "").slice(0, 80),
+        preco, unidade: r.unidade === "kg" ? "kg" : "un", preco_obs: String(r.preco_obs || "").slice(0, 80),
+        categoria: CATS[r.categoria] ? r.categoria : "out", corresponde: r.corresponde || null, erro: r.erro || "",
+      });
     }
 
     if (acao === "nota") {
