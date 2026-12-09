@@ -82,7 +82,9 @@ async function estado(eu: any) {
 async function aplicarOps(eu: any, ops: any[]) {
   const crianca = eu.papel === "crianca", admin = eu.papel === "admin";
   const agora = new Date().toISOString();
+  const erros: string[] = [];
   for (const op of ops || []) {
+   try {
     if (op.t === "item") {
       const it = op.d || {};
       if (!it.id) continue;
@@ -132,7 +134,9 @@ async function aplicarOps(eu: any, ops: any[]) {
       if (ex) await db.from("mc_mercados").update(op.d).eq("id", op.d.id);
       else if (op.d.nome) await db.from("mc_mercados").insert(op.d);
     }
+   } catch (e) { erros.push(String((e as Error).message || e)); }
   }
+  return erros;
 }
 
 async function finalizar(eu: any, b: any) {
@@ -233,9 +237,9 @@ Deno.serve(async (req) => {
     if (acao === "estado") return out(await estado(eu));
 
     if (acao === "ops") {
-      await aplicarOps(eu, b.ops);
+      const erros = await aplicarOps(eu, b.ops);
       const v = await bump();
-      return out({ ok: true, ver: v });
+      return out({ ok: true, ver: v, erros });
     }
 
     if (acao === "ia") {
