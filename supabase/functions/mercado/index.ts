@@ -101,7 +101,8 @@ async function aplicarOps(eu: any, ops: any[]) {
       if (it.comprado === false) { it.comprado_em = null; it.comprado_por = null; }
       const linha: any = { ...it, atualizado_em: agora };
       delete linha.criado_em;
-      await db.from("mc_itens").upsert(linha);
+      const { error } = atual ? await db.from("mc_itens").update(linha).eq("id", it.id) : await db.from("mc_itens").insert(linha);
+      if (error) throw new Error("Item: " + error.message);
       const nome = it.nome || atual?.nome;
       if (nome && (it.categoria || !atual)) {
         const k = chave(nome);
@@ -115,7 +116,9 @@ async function aplicarOps(eu: any, ops: any[]) {
       if (crianca && (atual.criado_por !== eu.nome || atual.aprovado)) continue;
       await db.from("mc_itens").update({ apagado: true, atualizado_em: agora }).eq("id", op.id);
     } else if (op.t === "lista" && !crianca) {
-      await db.from("mc_listas").upsert({ ...op.d, atualizado_em: agora });
+      const { data: ex } = await db.from("mc_listas").select("id").eq("id", op.d.id).maybeSingle();
+      if (ex) await db.from("mc_listas").update({ ...op.d, atualizado_em: agora }).eq("id", op.d.id);
+      else if (op.d.nome) await db.from("mc_listas").insert({ ...op.d, atualizado_em: agora });
     } else if (op.t === "lista_del" && admin) {
       await db.from("mc_listas").update({ apagado: true }).eq("id", op.id);
       await db.from("mc_itens").update({ apagado: true }).eq("lista_id", op.id);
@@ -125,7 +128,9 @@ async function aplicarOps(eu: any, ops: any[]) {
       if (pd) await db.from("mc_produtos").update({ ...d, atualizado_em: agora }).eq("chave", d.chave);
       else if (d.nome) await db.from("mc_produtos").insert({ ...d, atualizado_em: agora });
     } else if (op.t === "mercado" && admin) {
-      await db.from("mc_mercados").upsert(op.d);
+      const { data: ex } = await db.from("mc_mercados").select("id").eq("id", op.d.id).maybeSingle();
+      if (ex) await db.from("mc_mercados").update(op.d).eq("id", op.d.id);
+      else if (op.d.nome) await db.from("mc_mercados").insert(op.d);
     }
   }
 }
@@ -185,7 +190,7 @@ Transforme o texto (pode ser ditado por voz, uma mensagem de WhatsApp, uma recei
 Categorias (use a chave): ${JSON.stringify(CATS)}.
 Produtos que a família já usa (prefira exatamente estes nomes quando for o mesmo produto): ${JSON.stringify(conhecidos.slice(0, 300))}.
 Responda JSON: {"itens":[{"nome":"nome curto com inicial maiúscula, no singular quando fizer sentido (ex.: \\"Tomate\\", \\"Papel higiênico\\")","qtd":"quantidade com unidade se houver (\\"2\\", \\"1 kg\\", \\"500 g\\", \\"2 pacotes\\") ou \\"\\"","categoria":"chave","obs":"marca/detalhe ou \\"\\""}]}.
-Não invente itens que não foram pedidos, exceto quando o texto pedir ingredientes de uma receita ou itens para uma ocasião (aí liste o necessário com quantidades razoáveis).
+Número antes do item é quantidade de unidades ("2 leites" -> nome "Leite", qtd "2"); só use unidade (kg, g, l) se ela foi dita. Não invente itens que não foram pedidos, exceto quando o texto pedir ingredientes de uma receita ou itens para uma ocasião (aí liste o necessário com quantidades razoáveis).
 Texto: """${texto.slice(0, 4000)}"""`;
 
 Deno.serve(async (req) => {
