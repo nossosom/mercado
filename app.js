@@ -76,8 +76,8 @@ function render(){if(!COD){$('#login').classList.remove('hide');$('#app').classL
   renderListas();renderMbar();
   ({lista:rLista,despensa:rDespensa,hist:rHist,mais:rMais})[VIEW]();status()}
 function renderListas(){const ab=l=>S.itens.filter(i=>i.lista_id===l.id&&!i.comprado&&(i.aprovado||i.criado_por===EU().nome||ADM())).length;
-  $('#listas').innerHTML=S.listas.map(l=>'<button class="chip'+(l.id===LISTA?' on':'')+'" data-l="'+l.id+'">'+esc(l.icone)+' '+esc(l.nome)+(ab(l)?'<span class="n">'+ab(l)+'</span>':'')+'</button>').join('')+(KID()?'':'<button class="chip" data-l="+">＋ Lista</button>');
-  $('#listas').querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{if(b.dataset.l==='+')return editLista();LISTA=b.dataset.l;ls.set('lista',LISTA);render();scrollTo(0,0)})}
+  $('#listas').innerHTML=S.listas.map(l=>'<button class="chip'+(l.id===LISTA?' on':'')+'" data-l="'+l.id+'">'+esc(l.icone)+' '+esc(l.nome)+(ab(l)?'<span class="n">'+ab(l)+'</span>':'')+'</button>').join('')+(KID()?'':'<button class="chip" data-l="+">＋ Lista</button><button class="chip" data-l="mes">📦 Compra do mês</button>');
+  $('#listas').querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>{if(b.dataset.l==='+')return editLista();if(b.dataset.l==='mes')return compraMes();LISTA=b.dataset.l;ls.set('lista',LISTA);render();scrollTo(0,0)})}
 function totais(){const L=lista();const its=S.itens.filter(i=>i.lista_id===L?.id&&i.aprovado);let car=0,falta=0,semP=0;
   for(const i of its){const q=qtdNum(i.qtd);if(i.comprado){if(i.preco!=null)car+=i.preco*q;else{const u=ultPreco(i.nome,MODO?.mercado);if(u)car+=u.preco*q}}else{const u=ultPreco(i.nome,MODO?.mercado);if(u)falta+=u.preco*q;else semP++}}
   return{car,falta,semP,nC:its.filter(i=>i.comprado).length}}
@@ -249,6 +249,26 @@ function rDespensa(){const M=$('#main');const ps=S.produtos.filter(p=>p.despensa
     r.querySelector('.tx').onclick=()=>{if(confirm('Tirar “'+p.nome+'” da despensa?'))fazer({t:'produto',d:{chave:p.chave,despensa:false}})}})}
 
 // ---------- gastos e preços ----------
+// ---------- compra do mês: quantidades padrão (base: compra Ultrabox de 09/12/2026) + cotação do iFood ----------
+const PADRAO0=[['Arroz 5kg','1'],['Feijão preto 1kg','2'],['Macarrão 500g','1'],['Óleo de soja 900ml','3'],['Sal refinado 1kg','1'],['Extrato de tomate 400g','8'],['Leite condensado','4'],['Mistura para bolo de chocolate','3'],['Batata palha','2'],['Biscoito Bauducco','6'],
+  ['Leite integral 1L','4'],['Queijo parmesão ralado','6'],['Refrigerante 1,5L','3'],['Coca-Cola 310ml','1'],['Tomate','1,5 kg'],['Cebola','1 kg'],['Batata','1,7 kg'],['Cenoura','1,3 kg'],['Banana','1,2 kg'],
+  ['Limpador multiuso','6'],['Detergente 500ml','6'],['Limpador Veja','2'],['Desinfetante','1'],['Desengordurante','1'],['Sabão líquido','1'],['Sabão em pó','1'],['Sabão em barra','1'],['Esponja para lavar louça','2'],['Saco para lixo','2'],['Inseticida','3'],
+  ['Papel toalha','3'],['Guardanapo','6'],['Papel alumínio','2'],['Papel filme PVC','1']].map(([nome,qtd])=>({nome,qtd,categoria:catDic(nome)||'out'}));
+function compraMes(){let P=JSON.parse(JSON.stringify(S.padrao&&S.padrao.length?S.padrao:PADRAO0));const L=lista();const cot=S.cotacao;
+  const s=sheet('<h2>📦 Compra do mês</h2><p class="mu">Quantidades padrão da casa. Ajuste e ponha tudo na lista de uma vez.</p>'+(cot?'<div id="mCot"></div>':'')+'<div class="box" id="mIt"></div>'+
+    '<div class="row"><input id="mNovo" placeholder="＋ item (ex.: 2 Café 500g)"><button class="btn sec2" id="mAdd" style="flex:0 0 64px">＋</button></div>'+
+    '<button class="btn" id="mLista"></button>'+(ADM()?'<button class="btn sec2" id="mSalva">💾 Salvar como padrão</button>':''));
+  const des=()=>{const ord=ordemCat();P.sort((a,b)=>ord.indexOf(a.categoria)-ord.indexOf(b.categoria)||a.nome.localeCompare(b.nome));
+    s.querySelector('#mIt').innerHTML=P.map((x,i)=>'<div class="cp"><div class="tx"><b>'+(CAT[x.categoria]||CAT.out).ic+' '+esc(x.nome)+'</b></div><input data-q="'+i+'" value="'+esc(x.qtd)+'" style="width:74px;text-align:center"><button class="ib" data-x="'+i+'">✕</button></div>').join('');
+    s.querySelectorAll('[data-q]').forEach(e=>e.oninput=()=>{P[+e.dataset.q].qtd=e.value.trim()});
+    s.querySelectorAll('[data-x]').forEach(e=>e.onclick=()=>{P.splice(+e.dataset.x,1);des()});
+    const ja=P.filter(x=>jaNaLista(x.nome,L?.id)).length;s.querySelector('#mLista').textContent='🛒 Pôr na lista '+(L?L.nome:'')+' ('+(P.length-ja)+' itens'+(ja?', '+ja+' já estão':'')+')'};des();
+  s.querySelector('#mAdd').onclick=()=>{const v=s.querySelector('#mNovo').value.trim();if(!v)return;const{nome,qtd}=parseLinha(v);P.push({nome,qtd,categoria:catDe(nome)});s.querySelector('#mNovo').value='';des()};
+  s.querySelector('#mLista').onclick=()=>{addItens(P.map(x=>({nome:x.nome,qtd:x.qtd,categoria:refinar(x.categoria,x.nome)})));fechar()};
+  const sv=s.querySelector('#mSalva');if(sv)sv.onclick=async()=>{sv.disabled=true;try{await api('padrao_salvar',{itens:P});S.padrao=P;salvar();toast('Padrão salvo')}catch(e){toast(e.message)}sv.disabled=false};
+  if(cot){const lj=(cot.lojas||[]).slice().sort((a,b)=>(a.total+(a.taxa||0))-(b.total+(b.taxa||0)));
+    s.querySelector('#mCot').innerHTML='<div class="sec">🔎 Cotação no iFood <span class="ct">'+new Date(cot.em||cot.data).toLocaleDateString('pt-BR')+'</span></div><div class="box">'+lj.map((l,i)=>'<div class="cp"><div class="tx"><b>'+(i===0?'🏆 ':'')+esc(l.nome)+'</b><small>'+brl(l.total)+' + entrega '+brl(l.taxa||0)+(l.prazo?' · '+esc(l.prazo):'')+(l.faltam?' · faltam '+l.faltam:'')+'</small></div><a class="lnk" target="_blank" href="'+esc(l.url||'https://www.ifood.com.br/mercados')+'">abrir ›</a></div>').join('')+'</div>'}}
+
 let COMPRAS=null;
 // ---------- exportar compra: texto, planilha (CSV) e PDF com a nota ----------
 const dataBR=d=>String(d||'').split('-').reverse().join('/');

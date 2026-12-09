@@ -71,7 +71,7 @@ const bump = async () => { const { data } = await db.rpc("mc_bump"); return data
 async function ver() { const { data } = await db.from("mc_meta").select("ver").eq("chave", "ver").single(); return data?.ver || 0; }
 
 async function estado(eu: any) {
-  const [v, l, i, p, m, ps, pr] = await Promise.all([
+  const [v, l, i, p, m, ps, pr, mt] = await Promise.all([
     ver(),
     db.from("mc_listas").select("*").eq("apagado", false).order("ordem"),
     db.from("mc_itens").select("*").eq("apagado", false).order("criado_em"),
@@ -79,11 +79,14 @@ async function estado(eu: any) {
     db.from("mc_mercados").select("*").eq("apagado", false).order("ordem"),
     db.from("mc_pessoas").select(eu.papel === "admin" ? "id,nome,papel,codigo,ordem" : "id,nome,papel,ordem").order("ordem"),
     db.from("mc_precos").select("chave,mercado,preco,data").gte("data", new Date(Date.now() - 400 * 86400e3).toISOString().slice(0, 10)).order("data", { ascending: false }).limit(4000),
+    db.from("mc_meta").select("chave,valor").in("chave", ["compra_padrao", "cotacao_ifood"]),
   ]);
+  const meta: Record<string, any> = {};
+  for (const x of mt.data || []) { try { meta[x.chave] = JSON.parse(x.valor || "null"); } catch (_e) { /* ignora */ } }
   // último preço por produto+mercado
   const ult: Record<string, any> = {};
   for (const x of pr.data || []) { const k = x.chave + "|" + x.mercado; if (!ult[k]) ult[k] = x; }
-  return { ver: v, eu, listas: l.data, itens: i.data, produtos: p.data, mercados: m.data, pessoas: ps.data, precos: Object.values(ult) };
+  return { ver: v, eu, listas: l.data, itens: i.data, produtos: p.data, mercados: m.data, pessoas: ps.data, precos: Object.values(ult), padrao: meta.compra_padrao || null, cotacao: meta.cotacao_ifood || null };
 }
 
 async function aplicarOps(eu: any, ops: any[]) {
@@ -248,6 +251,15 @@ Deno.serve(async (req) => {
   const acao = b.acao || "";
   try {
     // ---- integração com a tarefa de finanças (token fixo) ----
+    // cotação do iFood gravada pela tarefa agendada (mesmo token das finanças)
+    if (acao === "cotacao_salvar" || acao === "padrao_ler") {
+      const { data: t } = await db.from("mc_meta").select("valor").eq("chave", "fin_token").single();
+      if (!b.token || b.token !== t?.valor) return out({ erro: "token inválido" }, 401);
+      if (acao === "padrao_ler") { const { data } = await db.from("mc_meta").select("valor").eq("chave", "compra_padrao").maybeSingle(); return out({ padrao: data?.valor ? JSON.parse(data.valor) : null }); }
+      await db.from("mc_meta").upsert({ chave: "cotacao_ifood", valor: JSON.stringify({ ...b.cotacao, em: new Date().toISOString() }) });
+      return out({ ok: true, ver: await bump() });
+    }
+
     if (acao === "fin_pendentes" || acao === "fin_marcar") {
       const { data: t } = await db.from("mc_meta").select("valor").eq("chave", "fin_token").single();
       if (!b.token || b.token !== t?.valor) return out({ erro: "token inválido" }, 401);
@@ -311,6 +323,11 @@ Deno.serve(async (req) => {
       return out(r);
     }
 
+    if (acao === "padrao_salvar" && eu.papel === "admin") {
+      const itens = (b.itens || []).filter((x: any) => x && x.nome).slice(0, 150).map((x: any) => ({ nome: String(x.nome).slice(0, 80), qtd: String(x.qtd || "").slice(0, 20), categoria: CATS[x.categoria] ? x.categoria : "out" }));
+      await db.from("mc_meta").upsert({ chave: "compra_padrao", valor: JSON.stringify(itens) });
+      return out({ ok: true, ver: await bump() });
+    }
     if (acao === "compra_fotos") return out({ fotos: await fotosDaCompra(String(b.id || "")) });
     if (acao === "compra_foto_add" && eu.papel !== "crianca") {
       const n = await guardarFotos(String(b.id || ""), (b.imgs || []).map((i: any) => ({ mime: i.mime, b64: i.b64 })));
