@@ -1,0 +1,6 @@
+# Mercado – lista de compras da família
+
+App web (PWA) em https://nossosom.github.io/mercado/ — lista compartilhada, offline, corredores, voz/IA (Gemini), despensa, preços por mercado, nota fiscal e finanças.
+
+- Servidor: `supabase/functions/mercado/index.ts` (projeto Supabase do BZD, tabelas `mc_*`).
+- Banco: `supabase/sql/01_schema.sql` (códigos de acesso ficam só no banco, nunca aqui).
