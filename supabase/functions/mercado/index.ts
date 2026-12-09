@@ -146,6 +146,29 @@ async function aplicarOps(eu: any, ops: any[]) {
   return erros;
 }
 
+// fotos da nota fiscal: Storage privado "notas", pasta = id da compra
+const BUCKET = "notas";
+async function guardarFotos(id: string, imgs: any[]) {
+  if (!imgs?.length) return 0;
+  await db.storage.createBucket(BUCKET, { public: false }).catch(() => {});
+  const { data: ex } = await db.storage.from(BUCKET).list(id);
+  let n = 0;
+  for (const [i, im] of imgs.slice(0, 6).entries()) {
+    if (!im?.b64) continue;
+    const bin = Uint8Array.from(atob(im.b64), (c) => c.charCodeAt(0));
+    const { error } = await db.storage.from(BUCKET).upload(`${id}/${Date.now()}_${(ex || []).length + i}.jpg`, bin, { contentType: im.mime || "image/jpeg" });
+    if (!error) n++;
+  }
+  return n;
+}
+async function fotosDaCompra(id: string) {
+  const { data } = await db.storage.from(BUCKET).list(id, { sortBy: { column: "name", order: "asc" } });
+  const paths = (data || []).filter((f: any) => f.name && !f.name.startsWith(".")).map((f: any) => `${id}/${f.name}`);
+  if (!paths.length) return [];
+  const { data: urls } = await db.storage.from(BUCKET).createSignedUrls(paths, 3600);
+  return (urls || []).map((u: any) => u.signedUrl).filter(Boolean);
+}
+
 async function finalizar(eu: any, b: any) {
   if (eu.papel === "crianca") throw new Error("Só os adultos finalizam a compra.");
   const ids: string[] = b.ids || [];
@@ -288,8 +311,15 @@ Deno.serve(async (req) => {
       return out(r);
     }
 
+    if (acao === "compra_fotos") return out({ fotos: await fotosDaCompra(String(b.id || "")) });
+    if (acao === "compra_foto_add" && eu.papel !== "crianca") {
+      const n = await guardarFotos(String(b.id || ""), (b.imgs || []).map((i: any) => ({ mime: i.mime, b64: i.b64 })));
+      return out({ ok: true, n, fotos: await fotosDaCompra(String(b.id || "")) });
+    }
+
     if (acao === "finalizar") {
-      const compra = await finalizar(eu, b);
+      const compra: any = await finalizar(eu, b);
+      if (b.imgs?.length) { try { compra.fotos = await guardarFotos(compra.id, b.imgs); } catch (_e) { /* a compra fica salva mesmo sem a foto */ } }
       const v = await bump();
       return out({ ok: true, compra, ver: v });
     }
