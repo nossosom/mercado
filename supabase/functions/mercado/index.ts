@@ -32,7 +32,14 @@ function hoje() { return new Date(Date.now() - 3 * 3600e3).toISOString().slice(0
 async function gemini(prompt: string, imgs: { mime: string; b64: string }[] = []) {
   if (!GEMINI) throw new Error("Falta a chave GEMINI_API_KEY nos segredos do Supabase.");
   const G = "https://generativelanguage.googleapis.com/v1beta/models";
-  const cands = [...new Set([MODELO, "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash"].filter(Boolean))];
+  let cands = [...new Set([MODELO, "gemini-flash-lite-latest", "gemini-flash-latest"].filter(Boolean))];
+  try {
+    const lm = await (await fetch(G + "?pageSize=200&key=" + GEMINI)).json();
+    const fl = (lm.models || []).filter((x: any) => /flash/.test(x.name) && !/image|tts|live|audio|exp|preview|embed/.test(x.name) && (x.supportedGenerationMethods || []).includes("generateContent"))
+      .map((x: any) => x.name.replace("models/", "")).sort((a: string, b: string) => (/lite/.test(b) ? 1 : 0) - (/lite/.test(a) ? 1 : 0));
+    cands = [...new Set([...cands, ...fl])].slice(0, 6);
+  } catch (_e) { /* segue com a lista padrão */ }
+  const erros: string[] = [];
   let ultimo = "";
   for (const mod of cands) {
     let r: Response;
@@ -48,8 +55,9 @@ async function gemini(prompt: string, imgs: { mime: string; b64: string }[] = []
     const j = await r.json().catch(() => ({}));
     if (r.ok) { MODELO = mod; return JSON.parse(j.candidates?.[0]?.content?.parts?.[0]?.text || "{}"); }
     ultimo = mod + ": " + (j.error?.message || r.status);
+    erros.push(mod + ":" + r.status);
   }
-  throw new Error("IA indisponível (" + ultimo.slice(0, 160) + ")");
+  throw new Error("IA indisponível (" + erros.join(", ") + " · " + ultimo.slice(0, 120) + ")");
 }
 
 const bump = async () => { const { data } = await db.rpc("mc_bump"); return data; };
