@@ -1,7 +1,8 @@
 // Mercado – lista de compras da família (Supabase Edge Function "mercado")
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+// Tabelas no esquema "mercado" do banco (antes eram public.mc_*).
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { db: { schema: "mercado" } });
 const GEMINI = Deno.env.get("GEMINI_API_KEY") || "";
 let MODELO = "";
 const CORS = {
@@ -67,19 +68,19 @@ async function gemini(prompt: string, imgs: { mime: string; b64: string }[] = []
   throw new Error("IA indisponível (" + erros.join(", ") + " · " + ultimo.slice(0, 120) + ")");
 }
 
-const bump = async () => { const { data } = await db.rpc("mc_bump"); return data; };
-async function ver() { const { data } = await db.from("mc_meta").select("ver").eq("chave", "ver").single(); return data?.ver || 0; }
+const bump = async () => { const { data } = await db.rpc("bump"); return data; };
+async function ver() { const { data } = await db.from("meta").select("ver").eq("chave", "ver").single(); return data?.ver || 0; }
 
 async function estado(eu: any) {
   const [v, l, i, p, m, ps, pr, mt] = await Promise.all([
     ver(),
-    db.from("mc_listas").select("*").eq("apagado", false).order("ordem"),
-    db.from("mc_itens").select("*").eq("apagado", false).order("criado_em"),
-    db.from("mc_produtos").select("*").order("vezes", { ascending: false }).limit(1500),
-    db.from("mc_mercados").select("*").eq("apagado", false).order("ordem"),
-    db.from("mc_pessoas").select(eu.papel === "admin" ? "id,nome,papel,codigo,ordem" : "id,nome,papel,ordem").order("ordem"),
-    db.from("mc_precos").select("chave,mercado,preco,data").gte("data", new Date(Date.now() - 400 * 86400e3).toISOString().slice(0, 10)).order("data", { ascending: false }).limit(4000),
-    db.from("mc_meta").select("chave,valor").in("chave", ["compra_padrao", "cotacao_ifood"]),
+    db.from("listas").select("*").eq("apagado", false).order("ordem"),
+    db.from("itens").select("*").eq("apagado", false).order("criado_em"),
+    db.from("produtos").select("*").order("vezes", { ascending: false }).limit(1500),
+    db.from("mercados").select("*").eq("apagado", false).order("ordem"),
+    db.from("pessoas").select(eu.papel === "admin" ? "id,nome,papel,codigo,ordem" : "id,nome,papel,ordem").order("ordem"),
+    db.from("precos").select("chave,mercado,preco,data").gte("data", new Date(Date.now() - 400 * 86400e3).toISOString().slice(0, 10)).order("data", { ascending: false }).limit(4000),
+    db.from("meta").select("chave,valor").in("chave", ["compra_padrao", "cotacao_ifood"]),
   ]);
   const meta: Record<string, any> = {};
   for (const x of mt.data || []) { try { meta[x.chave] = JSON.parse(x.valor || "null"); } catch (_e) { /* ignora */ } }
@@ -98,7 +99,7 @@ async function aplicarOps(eu: any, ops: any[]) {
     if (op.t === "item") {
       const it = op.d || {};
       if (!it.id) continue;
-      const { data: atual } = await db.from("mc_itens").select("*").eq("id", it.id).maybeSingle();
+      const { data: atual } = await db.from("itens").select("*").eq("id", it.id).maybeSingle();
       if (crianca) {
         if (atual && (atual.criado_por !== eu.nome || atual.aprovado)) { if (!("comprado" in it) || Object.keys(it).length > 3) continue; }
         if (!atual) { it.aprovado = false; }
@@ -113,36 +114,36 @@ async function aplicarOps(eu: any, ops: any[]) {
       if (it.comprado === false) { it.comprado_em = null; it.comprado_por = null; }
       const linha: any = { ...it, atualizado_em: agora };
       delete linha.criado_em;
-      const { error } = atual ? await db.from("mc_itens").update(linha).eq("id", it.id) : await db.from("mc_itens").insert(linha);
+      const { error } = atual ? await db.from("itens").update(linha).eq("id", it.id) : await db.from("itens").insert(linha);
       if (error) throw new Error("Item: " + error.message);
       const nome = it.nome || atual?.nome;
       if (nome && (it.categoria || !atual)) {
         const k = chave(nome);
-        const { data: pd } = await db.from("mc_produtos").select("chave,categoria").eq("chave", k).maybeSingle();
-        if (!pd) await db.from("mc_produtos").insert({ chave: k, nome, categoria: it.categoria || "out" });
-        else if (it.categoria && op.catManual) await db.from("mc_produtos").update({ categoria: it.categoria, atualizado_em: agora }).eq("chave", k);
+        const { data: pd } = await db.from("produtos").select("chave,categoria").eq("chave", k).maybeSingle();
+        if (!pd) await db.from("produtos").insert({ chave: k, nome, categoria: it.categoria || "out" });
+        else if (it.categoria && op.catManual) await db.from("produtos").update({ categoria: it.categoria, atualizado_em: agora }).eq("chave", k);
       }
     } else if (op.t === "item_del") {
-      const { data: atual } = await db.from("mc_itens").select("criado_por,aprovado").eq("id", op.id).maybeSingle();
+      const { data: atual } = await db.from("itens").select("criado_por,aprovado").eq("id", op.id).maybeSingle();
       if (!atual) continue;
       if (crianca && (atual.criado_por !== eu.nome || atual.aprovado)) continue;
-      await db.from("mc_itens").update({ apagado: true, atualizado_em: agora }).eq("id", op.id);
+      await db.from("itens").update({ apagado: true, atualizado_em: agora }).eq("id", op.id);
     } else if (op.t === "lista" && !crianca) {
-      const { data: ex } = await db.from("mc_listas").select("id").eq("id", op.d.id).maybeSingle();
-      if (ex) await db.from("mc_listas").update({ ...op.d, atualizado_em: agora }).eq("id", op.d.id);
-      else if (op.d.nome) await db.from("mc_listas").insert({ ...op.d, atualizado_em: agora });
+      const { data: ex } = await db.from("listas").select("id").eq("id", op.d.id).maybeSingle();
+      if (ex) await db.from("listas").update({ ...op.d, atualizado_em: agora }).eq("id", op.d.id);
+      else if (op.d.nome) await db.from("listas").insert({ ...op.d, atualizado_em: agora });
     } else if (op.t === "lista_del" && admin) {
-      await db.from("mc_listas").update({ apagado: true }).eq("id", op.id);
-      await db.from("mc_itens").update({ apagado: true }).eq("lista_id", op.id);
+      await db.from("listas").update({ apagado: true }).eq("id", op.id);
+      await db.from("itens").update({ apagado: true }).eq("lista_id", op.id);
     } else if (op.t === "produto" && !crianca) {
       const d = op.d || {}; if (!d.chave) continue;
-      const { data: pd } = await db.from("mc_produtos").select("chave").eq("chave", d.chave).maybeSingle();
-      if (pd) await db.from("mc_produtos").update({ ...d, atualizado_em: agora }).eq("chave", d.chave);
-      else if (d.nome) await db.from("mc_produtos").insert({ ...d, atualizado_em: agora });
+      const { data: pd } = await db.from("produtos").select("chave").eq("chave", d.chave).maybeSingle();
+      if (pd) await db.from("produtos").update({ ...d, atualizado_em: agora }).eq("chave", d.chave);
+      else if (d.nome) await db.from("produtos").insert({ ...d, atualizado_em: agora });
     } else if (op.t === "mercado" && admin) {
-      const { data: ex } = await db.from("mc_mercados").select("id").eq("id", op.d.id).maybeSingle();
-      if (ex) await db.from("mc_mercados").update(op.d).eq("id", op.d.id);
-      else if (op.d.nome) await db.from("mc_mercados").insert(op.d);
+      const { data: ex } = await db.from("mercados").select("id").eq("id", op.d.id).maybeSingle();
+      if (ex) await db.from("mercados").update(op.d).eq("id", op.d.id);
+      else if (op.d.nome) await db.from("mercados").insert(op.d);
     }
    } catch (e) { erros.push(String((e as Error).message || e)); }
   }
@@ -175,8 +176,8 @@ async function fotosDaCompra(id: string) {
 async function finalizar(eu: any, b: any) {
   if (eu.papel === "crianca") throw new Error("Só os adultos finalizam a compra.");
   const ids: string[] = b.ids || [];
-  const { data: itens } = await db.from("mc_itens").select("*").in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
-  const lista = b.lista_id ? (await db.from("mc_listas").select("nome").eq("id", b.lista_id).maybeSingle()).data?.nome : "";
+  const { data: itens } = await db.from("itens").select("*").in("id", ids.length ? ids : ["00000000-0000-0000-0000-000000000000"]);
+  const lista = b.lista_id ? (await db.from("listas").select("nome").eq("id", b.lista_id).maybeSingle()).data?.nome : "";
   const mercado = String(b.mercado || "").trim();
   const data = b.data || hoje();
   const reg: any[] = [];
@@ -191,27 +192,27 @@ async function finalizar(eu: any, b: any) {
   }
   const somaItens = reg.reduce((s, x) => s + (x.total || 0), 0);
   const total = Number(b.total) > 0 ? Number(b.total) : Math.round(somaItens * 100) / 100;
-  const { data: compra, error } = await db.from("mc_compras").insert({
+  const { data: compra, error } = await db.from("compras").insert({
     data, mercado, total, itens: b.nota_itens?.length ? b.nota_itens : reg, lista, fonte: b.fonte || "app", por: eu.nome,
   }).select().single();
   if (error) throw new Error(error.message);
   if (precos.length) {
     const vist = new Set<string>();
-    await db.from("mc_precos").insert(precos.filter((p) => { const k = p.chave + "|" + p.mercado; if (vist.has(k)) return false; vist.add(k); return true; }));
+    await db.from("precos").insert(precos.filter((p) => { const k = p.chave + "|" + p.mercado; if (vist.has(k)) return false; vist.add(k); return true; }));
   }
   // frequência e despensa
   for (const it of itens || []) {
     const k = chave(it.nome);
-    const { data: pd } = await db.from("mc_produtos").select("*").eq("chave", k).maybeSingle();
-    if (!pd) { await db.from("mc_produtos").insert({ chave: k, nome: it.nome, categoria: it.categoria, vezes: 1, ultima_compra: data }); continue; }
+    const { data: pd } = await db.from("produtos").select("*").eq("chave", k).maybeSingle();
+    if (!pd) { await db.from("produtos").insert({ chave: k, nome: it.nome, categoria: it.categoria, vezes: 1, ultima_compra: data }); continue; }
     let intervalo = pd.intervalo;
     if (pd.ultima_compra) {
       const dias = Math.round((Date.parse(data) - Date.parse(pd.ultima_compra)) / 86400e3);
       if (dias >= 2) intervalo = intervalo ? Math.round(intervalo * 0.6 + dias * 0.4) : dias;
     }
-    await db.from("mc_produtos").update({ vezes: (pd.vezes || 0) + 1, ultima_compra: data, intervalo, estoque: "tem", atualizado_em: new Date().toISOString() }).eq("chave", k);
+    await db.from("produtos").update({ vezes: (pd.vezes || 0) + 1, ultima_compra: data, intervalo, estoque: "tem", atualizado_em: new Date().toISOString() }).eq("chave", k);
   }
-  if (ids.length) await db.from("mc_itens").update({ apagado: true, atualizado_em: new Date().toISOString() }).in("id", ids);
+  if (ids.length) await db.from("itens").update({ apagado: true, atualizado_em: new Date().toISOString() }).in("id", ids);
   return compra;
 }
 
@@ -253,37 +254,37 @@ Deno.serve(async (req) => {
     // ---- integração com a tarefa de finanças (token fixo) ----
     // cotação do iFood gravada pela tarefa agendada (mesmo token das finanças)
     if (acao === "cotacao_salvar" || acao === "padrao_ler") {
-      const { data: t } = await db.from("mc_meta").select("valor").eq("chave", "fin_token").single();
+      const { data: t } = await db.from("meta").select("valor").eq("chave", "fin_token").single();
       if (!b.token || b.token !== t?.valor) return out({ erro: "token inválido" }, 401);
-      if (acao === "padrao_ler") { const { data } = await db.from("mc_meta").select("valor").eq("chave", "compra_padrao").maybeSingle(); return out({ padrao: data?.valor ? JSON.parse(data.valor) : null }); }
-      await db.from("mc_meta").upsert({ chave: "cotacao_ifood", valor: JSON.stringify({ ...b.cotacao, em: new Date().toISOString() }) });
+      if (acao === "padrao_ler") { const { data } = await db.from("meta").select("valor").eq("chave", "compra_padrao").maybeSingle(); return out({ padrao: data?.valor ? JSON.parse(data.valor) : null }); }
+      await db.from("meta").upsert({ chave: "cotacao_ifood", valor: JSON.stringify({ ...b.cotacao, em: new Date().toISOString() }) });
       return out({ ok: true, ver: await bump() });
     }
 
     if (acao === "fin_pendentes" || acao === "fin_marcar") {
-      const { data: t } = await db.from("mc_meta").select("valor").eq("chave", "fin_token").single();
+      const { data: t } = await db.from("meta").select("valor").eq("chave", "fin_token").single();
       if (!b.token || b.token !== t?.valor) return out({ erro: "token inválido" }, 401);
       if (acao === "fin_marcar") {
         const ids = String(b.ids || "").split(",").filter(Boolean);
-        if (ids.length) await db.from("mc_compras").update({ lancado_financas: true }).in("id", ids);
+        if (ids.length) await db.from("compras").update({ lancado_financas: true }).in("id", ids);
         await bump();
         return out({ ok: true, marcadas: ids.length });
       }
-      const { data } = await db.from("mc_compras").select("id,data,mercado,total,lista,fonte,por,itens").eq("lancado_financas", false).order("data");
+      const { data } = await db.from("compras").select("id,data,mercado,total,lista,fonte,por,itens").eq("lancado_financas", false).order("data");
       return out({ compras: data });
     }
 
     if (acao === "login") {
       const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "?";
       const desde = new Date(Date.now() - 15 * 60e3).toISOString();
-      const { count } = await db.from("mc_login_falhas").select("id", { count: "exact", head: true }).eq("ip", ip).gte("em", desde);
+      const { count } = await db.from("login_falhas").select("id", { count: "exact", head: true }).eq("ip", ip).gte("em", desde);
       if ((count || 0) >= 10) return out({ erro: "Muitas tentativas. Espere 15 minutos." }, 429);
-      const { data: p } = await db.from("mc_pessoas").select("id,nome,papel").eq("codigo", String(b.codigo || "").trim()).maybeSingle();
-      if (!p) { await db.from("mc_login_falhas").insert({ ip }); return out({ erro: "Código não encontrado" }, 401); }
+      const { data: p } = await db.from("pessoas").select("id,nome,papel").eq("codigo", String(b.codigo || "").trim()).maybeSingle();
+      if (!p) { await db.from("login_falhas").insert({ ip }); return out({ erro: "Código não encontrado" }, 401); }
       return out({ eu: p });
     }
 
-    const { data: eu } = await db.from("mc_pessoas").select("id,nome,papel").eq("codigo", String(b.codigo || "")).maybeSingle();
+    const { data: eu } = await db.from("pessoas").select("id,nome,papel").eq("codigo", String(b.codigo || "")).maybeSingle();
     if (!eu) return out({ erro: "Código inválido", sair: true }, 401);
 
     if (acao === "ver") return out({ ver: await ver() });
@@ -296,7 +297,7 @@ Deno.serve(async (req) => {
     }
 
     if (acao === "ia") {
-      const { data: pr } = await db.from("mc_produtos").select("nome").order("vezes", { ascending: false }).limit(300);
+      const { data: pr } = await db.from("produtos").select("nome").order("vezes", { ascending: false }).limit(300);
       const r = await gemini(IA_PROMPT(String(b.texto || ""), (pr || []).map((x: any) => x.nome)));
       const itens = (r.itens || []).filter((x: any) => x && x.nome).map((x: any) => ({
         nome: String(x.nome).slice(0, 80), qtd: String(x.qtd || "").slice(0, 30), obs: String(x.obs || "").slice(0, 120), categoria: CATS[x.categoria] ? x.categoria : "out",
@@ -325,7 +326,7 @@ Deno.serve(async (req) => {
 
     if (acao === "padrao_salvar" && eu.papel === "admin") {
       const itens = (b.itens || []).filter((x: any) => x && x.nome).slice(0, 150).map((x: any) => ({ nome: String(x.nome).slice(0, 80), qtd: String(x.qtd || "").slice(0, 20), categoria: CATS[x.categoria] ? x.categoria : "out" }));
-      await db.from("mc_meta").upsert({ chave: "compra_padrao", valor: JSON.stringify(itens) });
+      await db.from("meta").upsert({ chave: "compra_padrao", valor: JSON.stringify(itens) });
       return out({ ok: true, ver: await bump() });
     }
     if (acao === "compra_fotos") return out({ fotos: await fotosDaCompra(String(b.id || "")) });
@@ -342,25 +343,25 @@ Deno.serve(async (req) => {
     }
 
     if (acao === "compras") {
-      const { data } = await db.from("mc_compras").select("*").order("data", { ascending: false }).order("criado_em", { ascending: false }).limit(200);
+      const { data } = await db.from("compras").select("*").order("data", { ascending: false }).order("criado_em", { ascending: false }).limit(200);
       return out({ compras: data });
     }
     if (acao === "compra_del" && eu.papel === "admin") {
-      await db.from("mc_compras").delete().eq("id", b.id);
+      await db.from("compras").delete().eq("id", b.id);
       return out({ ok: true });
     }
     if (acao === "precos") {
-      const { data } = await db.from("mc_precos").select("*").eq("chave", chave(b.nome || b.chave || "")).order("data", { ascending: false }).limit(60);
+      const { data } = await db.from("precos").select("*").eq("chave", chave(b.nome || b.chave || "")).order("data", { ascending: false }).limit(60);
       return out({ precos: data });
     }
 
     if (acao === "pessoa" && eu.papel === "admin") {
       const d = b.d || {};
       if (d.codigo && !/^\d{4,8}$/.test(d.codigo)) throw new Error("Código: 4 a 8 números.");
-      if (d.id) await db.from("mc_pessoas").update(d).eq("id", d.id);
+      if (d.id) await db.from("pessoas").update(d).eq("id", d.id);
       else {
         if (!d.codigo) d.codigo = String(Math.floor(1000 + Math.random() * 9000));
-        const { error } = await db.from("mc_pessoas").insert(d);
+        const { error } = await db.from("pessoas").insert(d);
         if (error) throw new Error(/duplicate/.test(error.message) ? "Esse código já existe." : error.message);
       }
       await bump();
@@ -368,7 +369,7 @@ Deno.serve(async (req) => {
     }
     if (acao === "pessoa_del" && eu.papel === "admin") {
       if (b.id === eu.id) throw new Error("Você não pode apagar a si mesmo.");
-      await db.from("mc_pessoas").delete().eq("id", b.id);
+      await db.from("pessoas").delete().eq("id", b.id);
       return out(await estado(eu));
     }
 
