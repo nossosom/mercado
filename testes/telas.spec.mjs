@@ -45,8 +45,10 @@ for (const pessoa of Object.keys(PESSOAS)) {
     await page.goto('index.html');
     await expect(page.locator('#app')).toBeVisible();
     await calma(page);
-    for (const v of ['despensa', 'hist', 'mais', 'lista']) {
-      await page.click(`nav button[data-v="${v}"]`);
+    // só as abas que essa pessoa vê (a criança não vê a Despensa)
+    for (const b of [...await page.locator('nav button:visible').all()].reverse()) {
+      const v = await b.getAttribute('data-v');
+      await b.click();
       await calma(page);
       expect(await page.locator('#main').innerText(), `aba ${v} vazia`).not.toEqual('');
     }
