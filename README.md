@@ -6,4 +6,9 @@ App web (PWA) em https://nossosom.github.io/mercado/ — lista compartilhada, of
 - Publicar o servidor: no repositório nossosom/bzd, Actions > "Publicar funções do Mercado e do Finanças" > app `mercado`.
 - Banco: a estrutura atual fica em nossosom/bzd, `supabase/esquema/mercado.sql`, e toda mudança vira migração em nossosom/bzd, `supabase/migrations` (um banco, um histórico só). `supabase/sql/01_schema.sql` é a criação original, de antes da mudança de esquema. Códigos de acesso ficam só no banco, nunca aqui.
 
-- `financas/`: app Finanças da Casa (https://nossosom.github.io/mercado/financas/), cópia publicada do repo nossosom/financas (fonte oficial, com o servidor). Tem service worker próprio; o do Mercado não mexe nos arquivos nem no cache dele.
+- `financas/`: endereço antigo do Finanças da Casa; só leva para https://nossosom.github.io/financas/ (repo nossosom/financas).
+
+## Testes e publicação (mesmo modelo do app BZD)
+- Todo envio roda o fluxo "Testar e publicar o site": `testes/estatico.mjs` (scripts compilam, arquivos existem, ids únicos, arquivo de código até 40 KB, nada de código grande dentro do HTML, nada com cara de segredo), código repetido (jscpd), as telas abertas como admin, membro e criança com um servidor falso (`testes/falso.mjs`, só dados inventados) e as funções do servidor compilando.
+- Se tudo passar no ramo principal, publica o site com as versões de cache geradas sozinhas (`ferramentas/versoes.mjs`): não precisa subir `?v=` nem o nome do cache à mão.
+- Rodar aqui: `cd testes && npm ci && npm test`.

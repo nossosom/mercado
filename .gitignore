@@ -1,2 +1,4 @@
 node_modules
 *.local.sql
+test-results
+playwright-report
